@@ -1,10 +1,15 @@
-from fastapi.middleware.cors import CORSMiddleware
+import sqlite3
 from datetime import date
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from mysql.connector import Error
+
+try:
+    from mysql.connector import Error as MySqlError
+except ImportError:
+    MySqlError = None
 
 from backend.Database import get_db_connection
 
@@ -18,6 +23,9 @@ app.add_middleware(
     allow_headers=["Content-Type"],
 )
 
+DB_ERRORS = (sqlite3.Error,)
+if MySqlError is not None:
+    DB_ERRORS = (sqlite3.Error, MySqlError)
 
 
 class Task(BaseModel):
@@ -39,8 +47,8 @@ def test_database():
     connection = None
     try:
         connection = get_db_connection()
-        return {"message": "MySQL connected successfully!"}
-    except Error:
+        return {"message": "Database connected successfully!"}
+    except DB_ERRORS:
         raise HTTPException(
             status_code=500,
             detail="Database connection failed"
@@ -63,7 +71,7 @@ def create_task(task: Task):
             """
             INSERT INTO tasks
             (title, description, priority, status, due_date, category)
-            VALUES (%s, %s, %s, %s, %s, %s)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
                 task.title,
@@ -81,7 +89,7 @@ def create_task(task: Task):
             "task_id": cursor.lastrowid
         }
 
-    except Error:
+    except DB_ERRORS:
         raise HTTPException(status_code=500, detail="Could not create task")
     finally:
         if cursor is not None:
@@ -97,12 +105,20 @@ def get_tasks():
 
     try:
         connection = get_db_connection()
-        cursor = connection.cursor(dictionary=True)
+        cursor = connection.cursor()
         cursor.execute("SELECT * FROM tasks ORDER BY id DESC")
 
-        return {"tasks": cursor.fetchall()}
+        rows = cursor.fetchall()
+        tasks = []
+        for row in rows:
+            if hasattr(row, "keys"):
+                tasks.append(dict(row))
+            else:
+                tasks.append(dict(zip([column[0] for column in cursor.description], row)))
 
-    except Error:
+        return {"tasks": tasks}
+
+    except DB_ERRORS:
         raise HTTPException(status_code=500, detail="Could not fetch tasks")
     finally:
         if cursor is not None:
@@ -123,9 +139,9 @@ def update_task(task_id: int, task: Task):
         cursor.execute(
             """
             UPDATE tasks
-            SET title=%s, description=%s, priority=%s,
-                status=%s, due_date=%s, category=%s
-            WHERE id=%s
+            SET title=?, description=?, priority=?,
+                status=?, due_date=?, category=?
+            WHERE id=?
             """,
             (
                 task.title,
@@ -144,7 +160,7 @@ def update_task(task_id: int, task: Task):
         connection.commit()
         return {"message": "Task updated successfully"}
 
-    except Error:
+    except DB_ERRORS:
         raise HTTPException(status_code=500, detail="Could not update task")
     finally:
         if cursor is not None:
@@ -163,7 +179,7 @@ def delete_task(task_id: int):
         cursor = connection.cursor()
 
         cursor.execute(
-            "DELETE FROM tasks WHERE id=%s",
+            "DELETE FROM tasks WHERE id=?",
             (task_id,)
         )
 
@@ -173,7 +189,7 @@ def delete_task(task_id: int):
         connection.commit()
         return {"message": "Task deleted successfully"}
 
-    except Error:
+    except DB_ERRORS:
         raise HTTPException(status_code=500, detail="Could not delete task")
     finally:
         if cursor is not None:
