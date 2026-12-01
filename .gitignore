@@ -240,3 +240,5 @@ frontend-backup-*/
 *.before-popup
 *.before-calendar-complete
 *.calendar-backup
+*.db
+*.before-*
